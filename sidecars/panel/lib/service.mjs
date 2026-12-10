@@ -12,6 +12,7 @@ export function createService({
   notifier,
   clientPath = clientConfigPath(),
   fetchImpl = globalThis.fetch,
+  sleep,
   now = () => Date.now(),
   log = (...a) => console.log('[agy-family-panel]', ...a),
 }) {
@@ -27,18 +28,27 @@ export function createService({
   let timer = null;
   let stopped = false;
 
+  const fmtDetail = (d) => (d ? ` ${JSON.stringify(d)}` : '');
+
   async function load(period) {
     if (inflight.has(period)) return inflight.get(period);
     const p = (async () => {
       try {
         const cfg = await readClientConfig(clientPath);
-        const board = await fetchBoard(cfg, period, { fetchImpl });
+        const board = await fetchBoard(cfg, period, {
+          fetchImpl,
+          ...(sleep ? { sleep } : {}),
+          onRetry: (err, attempt) => log(`fetch ${period} attempt ${attempt} failed, retrying: [${err.code}] ${err.message}${fmtDetail(err.detail)}`),
+        });
         const entry = { at: now(), view: buildView(board, cfg, now()), error: null };
         cache.set(period, entry);
         return entry;
       } catch (err) {
         const prev = cache.get(period);
-        const error = err instanceof PanelError ? { code: err.code, message: err.message } : { code: 'internal', message: String(err?.message || err) };
+        const error = err instanceof PanelError
+          ? { code: err.code, message: err.message, transient: Boolean(err.transient) }
+          : { code: 'internal', message: String(err?.message || err), transient: false };
+        log(`fetch ${period} failed${err?.attempts ? ` after ${err.attempts} attempt(s)` : ''}: [${error.code}] ${error.message}${fmtDetail(err?.detail)}`);
         const entry = { at: now(), view: prev?.view || null, error };
         cache.set(period, entry);
         return entry;
@@ -53,10 +63,7 @@ export function createService({
   async function tick() {
     const entry = await load('today');
     lastTickAt = now();
-    if (!entry.view) {
-      if (entry.error) log('tick error:', entry.error.message);
-      return;
-    }
+    if (!entry.view) return; // 失败原因已在 load() 中记录
     activeAlerts = evaluateAlerts(entry.view, settings, now());
     const events = detectResets(entry.view, settings, state, now());
     const fresh = [...pickNotifications(activeAlerts, state), ...events];

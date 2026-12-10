@@ -35,7 +35,8 @@ if (demo) {
   opts.fetchImpl = async (url) => ({
     ok: true,
     status: 200,
-    json: async () => demoBoard(new URL(url).searchParams.get('period') || 'today'),
+    headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'application/json' : null) },
+    text: async () => JSON.stringify(demoBoard(new URL(url).searchParams.get('period') || 'today')),
   });
 }
 

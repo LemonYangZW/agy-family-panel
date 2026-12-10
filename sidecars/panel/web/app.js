@@ -99,7 +99,14 @@
     updateTabTitle();
 
     const parts = [];
-    if (data?.error) parts.push(`<div class="alert lv-danger err"><b>${esc(data.error.message)}</b>${v ? '<span>下面显示的是上一次成功获取的数据。</span>' : ''}</div>`);
+    if (data?.error) {
+      if (v && data.error.transient) {
+        // 有旧数据且只是瞬时错误：轻提示，不打断阅读
+        parts.push(`<div class="stale small">⟳ 刷新失败，显示的是 ${ago(data.fetchedAt)}的数据（${esc(data.error.message)}），稍后会自动重试</div>`);
+      } else {
+        parts.push(`<div class="alert lv-danger err"><b>${esc(data.error.message)}</b>${v ? '<span>下面显示的是上一次成功获取的数据。</span>' : ''}</div>`);
+      }
+    }
     if (data?.alerts?.length) {
       parts.push(`<div class="alerts">${data.alerts.map((a) =>
         `<div class="alert lv-${a.level}"><b>${esc(a.title)}</b><span>${esc(a.body)}</span></div>`).join('')}</div>`);

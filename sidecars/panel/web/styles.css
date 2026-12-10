@@ -88,6 +88,7 @@ table.members { width: 100%; border-collapse: collapse; }
 .chips { display: flex; gap: 4px; justify-content: flex-end; flex-wrap: wrap; }
 
 #settings { margin-bottom: 10px; }
+.stale { color: var(--muted-fg); margin: -2px 0 8px; padding: 0 2px; }
 .set-row { display: grid; grid-template-columns: 22px 1fr 110px; align-items: center; gap: 6px; padding: 4px 0; border-top: 1px solid var(--line); }
 .set-row:first-of-type { border-top: 0; }
 .set-row input[type=text], select { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; }

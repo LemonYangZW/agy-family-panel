@@ -8,9 +8,12 @@ export const POOLS = [
 ];
 
 export class PanelError extends Error {
-  constructor(code, message) {
+  // transient：可重试的瞬时错误（网络、超时、5xx、坏 JSON）；detail：写日志用的诊断信息
+  constructor(code, message, { transient = false, detail = null } = {}) {
     super(message);
     this.code = code;
+    this.transient = transient;
+    this.detail = detail;
   }
 }
 
@@ -34,25 +37,86 @@ export async function readClientConfig(path) {
   return { url, token: String(cfg.token), memberId: cfg.memberId || '', boardTitle: cfg.boardTitle || '' };
 }
 
-export async function fetchBoard(cfg, period, { fetchImpl = globalThis.fetch, timeoutMs = 15000 } = {}) {
+function describeNetworkError(err, timeoutMs) {
+  if (err?.name === 'TimeoutError') return `超时（${Math.round(timeoutMs / 1000)} 秒）`;
+  if (err?.name === 'AbortError') return '请求被中止';
+  const code = err?.cause?.code || err?.code;
+  return code ? `${code}` : String(err?.message || err);
+}
+
+// 诊断信息只写本机日志：状态、类型、长度、CF 请求 ID、正文开头（压缩空白，截断）
+function diagnose(res, text) {
+  const h = (k) => (typeof res.headers?.get === 'function' ? res.headers.get(k) : null);
+  return {
+    status: res.status,
+    contentType: h('content-type'),
+    length: text.length,
+    contentLength: h('content-length'),
+    cfRay: h('cf-ray'),
+    head: text.slice(0, 120).replace(/\s+/g, ' '),
+  };
+}
+
+async function fetchOnce(cfg, period, { fetchImpl, timeoutMs }) {
   const target = `${cfg.url}/api/board?period=${encodeURIComponent(period)}`;
+  // 超时覆盖"建立连接 + 读完正文"整个过程
+  const signal = AbortSignal.timeout(timeoutMs);
   let res;
   try {
     res = await fetchImpl(target, {
       headers: { Authorization: `Bearer ${cfg.token}`, Accept: 'application/json' },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal,
     });
   } catch (err) {
-    throw new PanelError('network', `连接看板失败：${err?.name === 'TimeoutError' ? '请求超时' : err?.message || err}`);
+    throw new PanelError('network', `连接看板失败：${describeNetworkError(err, timeoutMs)}`, { transient: true });
   }
   if (res.status === 401 || res.status === 403) {
     throw new PanelError('auth', '看板拒绝了本机的成员 token（可能已被移出家庭组），请重新 join');
   }
-  if (!res.ok) throw new PanelError('http', `看板返回 HTTP ${res.status}`);
+  // 先完整读出正文：读取中断（超时、连接重置）与"内容不是 JSON"是两类不同的问题
+  let text;
   try {
-    return await res.json();
+    text = await res.text();
+  } catch (err) {
+    throw new PanelError('network', `读取看板响应时中断：${describeNetworkError(err, timeoutMs)}`, { transient: true });
+  }
+  if (!res.ok) {
+    throw new PanelError('http', `看板返回 HTTP ${res.status}`, {
+      transient: res.status >= 500 || res.status === 429,
+      detail: diagnose(res, text),
+    });
+  }
+  try {
+    return JSON.parse(text);
   } catch {
-    throw new PanelError('http', '看板返回的不是有效 JSON');
+    const d = diagnose(res, text);
+    throw new PanelError('bad_json', `看板返回的不是有效 JSON（${d.contentType || '无 content-type'}，${d.length} 字节）`, {
+      transient: true,
+      detail: d,
+    });
+  }
+}
+
+// 瞬时错误自动重试（默认共 3 次，间隔 1s、2s）；鉴权等确定性错误立即抛出。
+// onRetry(err, attempt) 用于记录被重试吞掉的失败，方便事后排查。
+export async function fetchBoard(cfg, period, {
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 10000,
+  retries = 2,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  onRetry = () => {},
+} = {}) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetchOnce(cfg, period, { fetchImpl, timeoutMs });
+    } catch (err) {
+      if (!err?.transient || attempt >= retries) {
+        if (err instanceof PanelError) err.attempts = attempt + 1;
+        throw err;
+      }
+      onRetry(err, attempt + 1);
+      await sleep(1000 * (attempt + 1));
+    }
   }
 }
 

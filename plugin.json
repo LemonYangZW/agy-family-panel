@@ -1,7 +1,7 @@
 {
   "name": "agy-family-panel",
   "displayName": "家庭组用量",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "在 Antigravity 侧边面板显示 agy-family 家庭组的共享额度、你的份额和成员用量，超出阈值时发系统通知提醒。需要本机已加入 agy-family 家庭组。",
   "logo": "assets/logo.svg",
   "author": {

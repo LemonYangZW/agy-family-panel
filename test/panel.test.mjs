@@ -3,13 +3,25 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildView } from '../sidecars/panel/lib/board.mjs';
+import { buildView, fetchBoard } from '../sidecars/panel/lib/board.mjs';
 import { composeToasts, detectResets, evaluateAlerts, markSent, pickNotifications } from '../sidecars/panel/lib/alerts.mjs';
 import { mergeSettings, normalizeSettings } from '../sidecars/panel/lib/config.mjs';
 import { createService } from '../sidecars/panel/lib/service.mjs';
 
 const NOW = 1_796_884_000_000;
 const H = 3_600_000;
+
+// 模拟 fetch Response：text 可以是字符串，或在读取时抛错的函数（模拟正文读取中断）
+function fakeResponse(status, text, headers = {}) {
+  const h = new Map(Object.entries({ 'content-type': 'application/json; charset=utf-8', ...headers }));
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: (k) => h.get(k.toLowerCase()) ?? null },
+    text: async () => (typeof text === 'function' ? text() : text),
+  };
+}
+const noSleep = async () => {};
 
 function sampleBoard(over = {}) {
   return {
@@ -176,7 +188,7 @@ test('service：端到端 tick → 通知一次 → 再次 tick 不重复；toke
   const fetchImpl = async (url, opts) => {
     assert.equal(opts.headers.Authorization, 'Bearer tok_SECRET');
     assert.match(url, /\/api\/board\?period=/);
-    return { ok: status === 200, status, json: async () => sampleBoard() };
+    return fakeResponse(status, JSON.stringify(sampleBoard()));
   };
   const svc = createService({
     dataDir: join(dir, 'data'),
@@ -204,4 +216,101 @@ test('service：端到端 tick → 通知一次 → 再次 tick 不重复；toke
   const missing = createService({ dataDir: join(dir, 'd2'), clientPath: join(dir, 'nope.json'), fetchImpl, notifier: { notify: async () => ({ ok: true }) }, log: () => {} });
   const m = await missing.getState('today');
   assert.equal(m.error.code, 'not_joined');
+});
+
+// ---------- 看板请求：错误分类与重试 ----------
+
+function scripted(responses) {
+  const calls = [];
+  const impl = async (url) => {
+    calls.push(url);
+    const r = responses[Math.min(calls.length - 1, responses.length - 1)];
+    if (r instanceof Error) throw r;
+    return r;
+  };
+  return { impl, calls };
+}
+
+test('fetchBoard：偶发坏 JSON 自动重试后成功，并回调 onRetry 记录诊断', async () => {
+  const { impl, calls } = scripted([
+    fakeResponse(200, '{"boardTitle":"x", "members": [', { 'cf-ray': 'abc-NRT' }),
+    fakeResponse(200, JSON.stringify(sampleBoard())),
+  ]);
+  const retried = [];
+  const board = await fetchBoard(CFG, 'today', { fetchImpl: impl, sleep: noSleep, onRetry: (e, n) => retried.push([e, n]) });
+  assert.equal(board.boardTitle, '测试家庭组');
+  assert.equal(calls.length, 2);
+  assert.equal(retried.length, 1);
+  assert.equal(retried[0][0].code, 'bad_json');
+  assert.equal(retried[0][0].detail.cfRay, 'abc-NRT');
+});
+
+test('fetchBoard：正文读取超时报"读取中断"而不是"不是有效 JSON"', async () => {
+  const timeout = () => { const e = new Error('The operation was aborted due to timeout'); e.name = 'TimeoutError'; throw e; };
+  const { impl, calls } = scripted([fakeResponse(200, timeout)]);
+  await assert.rejects(fetchBoard(CFG, 'today', { fetchImpl: impl, sleep: noSleep }), (err) => {
+    assert.equal(err.code, 'network');
+    assert.match(err.message, /读取看板响应时中断：超时/);
+    assert.equal(err.transient, true);
+    assert.equal(err.attempts, 3);
+    return true;
+  });
+  assert.equal(calls.length, 3, '默认共尝试 3 次');
+});
+
+test('fetchBoard：连接重置归为网络错误并重试', async () => {
+  const reset = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } });
+  const { impl, calls } = scripted([reset, fakeResponse(200, JSON.stringify(sampleBoard()))]);
+  await fetchBoard(CFG, 'today', { fetchImpl: impl, sleep: noSleep });
+  assert.equal(calls.length, 2);
+});
+
+test('fetchBoard：持续返回 HTML 时给出内容类型和字节数', async () => {
+  const html = '<!DOCTYPE html><html><head><title>Just a moment...</title></head><body>challenge</body></html>';
+  const { impl } = scripted([fakeResponse(200, html, { 'content-type': 'text/html; charset=UTF-8' })]);
+  await assert.rejects(fetchBoard(CFG, 'today', { fetchImpl: impl, sleep: noSleep }), (err) => {
+    assert.equal(err.code, 'bad_json');
+    assert.match(err.message, /text\/html/);
+    assert.match(err.message, new RegExp(`${html.length} 字节`));
+    assert.match(err.detail.head, /Just a moment/);
+    return true;
+  });
+});
+
+test('fetchBoard：5xx 重试，4xx 与鉴权失败不重试', async () => {
+  const a = scripted([fakeResponse(502, 'bad gateway'), fakeResponse(200, JSON.stringify(sampleBoard()))]);
+  await fetchBoard(CFG, 'today', { fetchImpl: a.impl, sleep: noSleep });
+  assert.equal(a.calls.length, 2);
+
+  const b = scripted([fakeResponse(404, 'nope')]);
+  await assert.rejects(fetchBoard(CFG, 'today', { fetchImpl: b.impl, sleep: noSleep }), { code: 'http' });
+  assert.equal(b.calls.length, 1);
+
+  const c = scripted([fakeResponse(401, '{}')]);
+  await assert.rejects(fetchBoard(CFG, 'today', { fetchImpl: c.impl, sleep: noSleep }), { code: 'auth' });
+  assert.equal(c.calls.length, 1);
+});
+
+test('service：瞬时失败保留旧数据、标记 transient，并把诊断写进日志', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'afp-'));
+  const clientPath = join(dir, 'client.json');
+  writeFileSync(clientPath, JSON.stringify(CFG));
+  let mode = 'ok';
+  const fetchImpl = async () => (mode === 'ok'
+    ? fakeResponse(200, JSON.stringify(sampleBoard()))
+    : fakeResponse(200, '<html>oops</html>', { 'content-type': 'text/html' }));
+  const lines = [];
+  const svc = createService({
+    dataDir: join(dir, 'data'), clientPath, fetchImpl, sleep: noSleep, now: () => NOW,
+    notifier: { notify: async () => ({ ok: true }) }, log: (...a) => lines.push(a.join(' ')),
+  });
+  await svc.refresh('today');
+  mode = 'html';
+  const st = await svc.refresh('today');
+  assert.equal(st.ok, false);
+  assert.equal(st.error.transient, true);
+  assert.ok(st.view, '应保留上一次成功的数据');
+  assert.ok(lines.some((l) => /attempt 1 failed, retrying: \[bad_json\]/.test(l)), '重试也要写日志');
+  assert.ok(lines.some((l) => /failed after 3 attempt\(s\): \[bad_json\].*"contentType":"text\/html"/.test(l)), '最终失败附诊断');
+  assert.ok(!lines.join('\n').includes('tok_SECRET'), '日志不得包含 token');
 });
