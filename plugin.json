@@ -1,0 +1,18 @@
+{
+  "name": "agy-family-panel",
+  "displayName": "家庭组用量",
+  "version": "0.1.0",
+  "description": "在 Antigravity 侧边面板显示 agy-family 家庭组的共享额度、你的份额和成员用量，超出阈值时发系统通知提醒。需要本机已加入 agy-family 家庭组。",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "LemonYangZW",
+    "url": "https://github.com/LemonYangZW"
+  },
+  "homepage": "https://github.com/LemonYangZW/agy-family-panel",
+  "repository": "https://github.com/LemonYangZW/agy-family-panel",
+  "suggestedPrompts": [
+    "打开家庭用量面板，看看我这周的份额还剩多少",
+    "家庭组里谁的 Claude 用量最多？",
+    "帮我把用量提醒阈值调到 70% 和 90%"
+  ]
+}

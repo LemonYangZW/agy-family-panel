@@ -1,0 +1,18 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "always",
+  "display_name": "家庭用量",
+  "description": "显示 agy-family 家庭组的共享额度、你的份额与成员用量，并在超出阈值时发出系统通知。",
+  "has_web_ui": true,
+  "agent_permissions": {
+    "allows_user_interactions": false
+  },
+  "ui_config": {
+    "display_name": "家庭用量",
+    "views": [
+      { "path": "/", "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE", "title": "家庭用量" },
+      { "path": "/full", "entrypoint": "SIDECAR_UI_ENTRYPOINT_SIDEBAR", "title": "家庭用量" }
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "agy-family-panel",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Antigravity 桌面版插件：在侧边面板显示 agy-family 家庭组用量并发出用量提醒",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "dev": "node scripts/dev.mjs",
+    "install-plugin": "node scripts/install.mjs",
+    "uninstall-plugin": "node scripts/install.mjs --uninstall"
+  }
+}
