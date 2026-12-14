@@ -9,16 +9,35 @@
 </head>
 <body>
   <div id="app">
-    <header class="top">
-      <div class="title"><span id="board-title">家庭用量</span><span id="updated" class="muted"></span></div>
-      <div class="actions">
-        <nav id="periods" class="seg"></nav>
-        <button id="refresh" class="icon" title="立即刷新" aria-label="立即刷新">⟳</button>
-        <button id="gear" class="icon" title="提醒设置" aria-label="提醒设置">⚙</button>
+    <header class="hd">
+      <div class="hd-row">
+        <h1 id="board-title" class="hd-title">家庭用量</h1>
+        <span id="live" class="live" role="status"><span class="live-dot" aria-hidden="true"></span><span id="live-label"></span></span>
+        <button id="refresh" type="button" class="icon-btn" title="立即刷新" aria-label="立即刷新">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v3h-3"/></svg>
+        </button>
+        <button id="gear" type="button" class="icon-btn" title="提醒设置" aria-label="提醒设置" aria-expanded="false" aria-controls="settings">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h7M12.5 4.5h1M2.5 11.5h1M6.5 11.5h7"/><circle cx="11" cy="4.5" r="1.5"/><circle cx="5" cy="11.5" r="1.5"/></svg>
+        </button>
+      </div>
+      <div class="hd-row hd-sub">
+        <span id="meta" class="hd-meta"></span>
+        <nav id="periods" class="seg" aria-label="统计时段"></nav>
       </div>
     </header>
-    <section id="settings" hidden></section>
-    <main id="main"><div class="empty muted">加载中…</div></main>
+
+    <section id="settings" class="settings" hidden></section>
+
+    <main id="main" aria-live="polite">
+      <div class="skel" aria-busy="true" aria-label="加载中">
+        <span class="skel-line" style="width:22%"></span>
+        <span class="skel-bar"></span>
+        <span class="skel-line" style="width:58%"></span>
+        <span class="skel-line" style="width:18%;margin-top:20px"></span>
+        <span class="skel-bar"></span>
+        <span class="skel-line" style="width:64%"></span>
+      </div>
+    </main>
   </div>
   <script src="/app.js"></script>
 </body>

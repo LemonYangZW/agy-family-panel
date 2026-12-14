@@ -1,6 +1,6 @@
 {
   "name": "agy-family-panel",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "description": "Antigravity 桌面版插件：在侧边面板显示 agy-family 家庭组用量并发出用量提醒",
   "type": "module",

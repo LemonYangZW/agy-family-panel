@@ -1,6 +1,5 @@
-// 读取本机 agy-family 成员配置、请求看板 API，并把结果裁剪成面板所需的最小视图。
-// 成员 token 只在 sidecar 进程内使用；视图里不含 token、邮箱、IP、设备信息。
-import { readFile } from 'node:fs/promises';
+// 请求看板 API，并把结果裁剪成面板所需的最小视图。
+// 成员 token 只在 sidecar 进程内使用；视图里不含 token、IP、设备信息，邮箱只有当前账号的打码提示。
 
 export const POOLS = [
   { key: 'gemini', label: 'Gemini' },
@@ -15,26 +14,6 @@ export class PanelError extends Error {
     this.transient = transient;
     this.detail = detail;
   }
-}
-
-export async function readClientConfig(path) {
-  let raw;
-  try {
-    raw = await readFile(path, 'utf8');
-  } catch {
-    throw new PanelError('not_joined', '本机还没有加入家庭组：请先运行 agy-family join "<邀请链接>"');
-  }
-  let cfg;
-  try {
-    cfg = JSON.parse(raw.replace(/^﻿/, ''));
-  } catch {
-    throw new PanelError('bad_config', `无法解析 ${path}`);
-  }
-  const url = String(cfg.url || '').replace(/\/+$/, '');
-  if (!/^https?:\/\//.test(url) || !cfg.token) {
-    throw new PanelError('not_joined', '本机的 agy-family 配置缺少看板地址或成员 token，请重新 join');
-  }
-  return { url, token: String(cfg.token), memberId: cfg.memberId || '', boardTitle: cfg.boardTitle || '' };
 }
 
 function describeNetworkError(err, timeoutMs) {
@@ -148,6 +127,9 @@ function memberPools(m) {
     const p = m.subscriptionUsage?.[key];
     out[key] = p?.available
       ? {
+          // agy-family ≥ 0.7.9：每个池可以单独设份额；unlimited 的池照常统计但不判超额（quotaUsedPct 为 null）
+          quotaPct: num(p.quotaPct),
+          unlimited: Boolean(p.unlimited),
           memberPoolPct: num(p.memberPoolPct),
           quotaUsedPct: num(p.quotaUsedPct),
           status: str(p.status) || null,
@@ -193,12 +175,18 @@ function memberView(m, meId) {
   };
 }
 
-export function buildView(board, cfg, now = Date.now()) {
+// account：当前登录账号与家庭组的匹配结果 { match, maskedEmail, groupCount }，由 service 提供。
+export function buildView(board, cfg, now = Date.now(), account = null) {
   const meId = board.viewer?.memberId || cfg.memberId || '';
   const members = (Array.isArray(board.members) ? board.members : []).map((m) => memberView(m, meId));
   const s = board.summary || {};
   return {
     fetchedAt: now,
+    account: account && {
+      match: str(account.match),
+      maskedEmail: str(account.maskedEmail),
+      groupCount: num(account.groupCount),
+    },
     board: {
       title: str(board.boardTitle) || cfg.boardTitle || '家庭组',
       url: cfg.url,

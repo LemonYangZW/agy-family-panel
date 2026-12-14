@@ -48,12 +48,13 @@ export function evaluateAlerts(view, settings, now = Date.now()) {
   const me = view.me;
 
   for (const pool of view.pools) {
-    // 我的份额已用
+    // 我的份额已用（不限量的池 quotaUsedPct 为 null，自然跳过）
     const mine = me?.pools?.[pool.key];
     if (rules.myQuota.enabled && mine && mine.quotaUsedPct !== null) {
       const t = highestAtLeast(mine.quotaUsedPct, rules.myQuota.thresholds);
       if (t !== null) {
         const est = mine.provisional ? '（估算：部分成员尚未同步）' : '';
+        const share = mine.quotaPct ?? me.quotaPct; // 旧版服务端没有分池份额
         out.push({
           key: `myQuota:${pool.key}:${t}`,
           rule: 'myQuota',
@@ -61,8 +62,13 @@ export function evaluateAlerts(view, settings, now = Date.now()) {
           level: t >= 100 ? 'danger' : 'warn',
           value: mine.quotaUsedPct,
           cycle: String(pool.weeklyResetAt ?? 'na'),
-          title: `${pool.label} 池：你的份额已用 ${fmtPct(mine.quotaUsedPct)}`,
-          body: `你分到 ${fmtPct(me.quotaPct)} 的共享额度，本周期已占池 ${fmtPct(mine.memberPoolPct)}。${resetText(pool.weeklyResetAt, now)}${est}`,
+          // 份额为 0 时，服务端只要有用量就判超额（占池可能四舍五入成 0%），标题不写百分比
+          title: share === 0
+            ? `${pool.label} 池：你没有分配份额，但本周期已有用量`
+            : `${pool.label} 池：你的份额已用 ${fmtPct(mine.quotaUsedPct)}`,
+          body: share === 0
+            ? `组长没有给你分配这个池的份额，在这个池里的任何用量都会被判为超额。${resetText(pool.weeklyResetAt, now)}${est}`
+            : `你在这个池分到 ${fmtPct(share)} 的共享额度，本周期已占池 ${fmtPct(mine.memberPoolPct)}。${resetText(pool.weeklyResetAt, now)}${est}`,
         });
       }
     }

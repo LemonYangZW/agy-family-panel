@@ -2,6 +2,7 @@
 // 用法：node scripts/dev.mjs [--port 5799] [--no-notify] [--demo]
 //   --demo       使用虚构演示数据（不需要加入家庭组，不联网）
 //   --no-notify  系统通知只打印到控制台
+import { createHash } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -30,8 +31,14 @@ const notifier = args.includes('--no-notify') || demo
 const opts = { dataDir: process.env.AGY_PANEL_DATA_DIR || join(root, '.data', demo ? 'demo' : 'live'), notifier };
 if (demo) {
   const tmp = mkdtempSync(join(tmpdir(), 'afp-demo-'));
+  const emailHash = createHash('sha256').update('xiaoming@example.com').digest('hex');
   opts.clientPath = join(tmp, 'client.json');
-  writeFileSync(opts.clientPath, JSON.stringify({ url: 'https://family.example.com', token: 'demo', memberId: 'demo_me' }));
+  writeFileSync(opts.clientPath, JSON.stringify({
+    version: 2,
+    activeId: 'primary',
+    memberships: [{ id: 'primary', url: 'https://family.example.com', token: 'demo', memberId: 'demo_me', expectedEmailHash: emailHash }],
+  }));
+  opts.readAccount = () => ({ emailHash, maskedEmail: 'xi***@example.com', source: 'demo' });
   opts.fetchImpl = async (url) => ({
     ok: true,
     status: 200,
@@ -55,12 +62,22 @@ function send(res, out) {
   }
 }
 
+// 模拟宿主 preload.js：把主题变量写到 :root（?theme=dark 切深色）。数值只用于本地预览。
+const THEMES = {
+  light: { '--background': '#f7f7f8', '--foreground': '#1d1f21', '--secondary-foreground': '#3d4348', '--muted-foreground': '#5d676f', '--placeholder': '#9da5ab', '--primary': '#1a73e8', '--primary-foreground': '#ffffff', '--error': '#cb3d3d' },
+  dark: { '--background': '#1b1c1e', '--foreground': '#e3e4e6', '--secondary-foreground': '#c4c7cc', '--muted-foreground': '#959aa1', '--placeholder': '#6b7077', '--primary': '#7cacf8', '--primary-foreground': '#0b1a33', '--error': '#f28b82' },
+};
+const PRELOAD = `(() => {
+  const t = ${JSON.stringify(THEMES)}[new URLSearchParams(location.search).get('theme') === 'dark' ? 'dark' : 'light'];
+  for (const [k, v] of Object.entries(t)) document.documentElement.style.setProperty(k, v);
+})();`;
+
 createServer(async (req, res) => {
   const url = new URL(req.url, `http://127.0.0.1:${port}`);
   try {
     if (req.method === 'GET' && url.pathname === '/preload.js') {
       res.writeHead(200, { 'Content-Type': 'application/javascript' });
-      return res.end('/* dev: no sidecar host */');
+      return res.end(PRELOAD);
     }
     if (req.method === 'GET' && pages.has(url.pathname)) return send(res, await pages.get(url.pathname)());
     const handler = apis.get(`${req.method} ${url.pathname}`);

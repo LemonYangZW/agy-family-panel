@@ -1,8 +1,10 @@
 // 后台服务：定时拉取看板 → 计算提醒 → 去重后发系统通知；同时为面板提供数据。
+// 每次拉取前按 Antigravity 当前登录的账号选择家庭组；切换到另一个组时清空缓存与周池重置记录。
 import { join } from 'node:path';
-import { buildView, fetchBoard, PanelError, readClientConfig } from './board.mjs';
+import { buildView, fetchBoard, PanelError } from './board.mjs';
 import { composeToasts, detectResets, evaluateAlerts, markSent, pickNotifications } from './alerts.mjs';
 import { clientConfigPath, mergeSettings, normalizeSettings, PERIODS } from './config.mjs';
+import { readActiveAccount, readMemberships, resolveMembership } from './membership.mjs';
 import { readJson, writeJson } from './store.mjs';
 
 const UI_CACHE_MS = 60_000;
@@ -11,6 +13,7 @@ export function createService({
   dataDir,
   notifier,
   clientPath = clientConfigPath(),
+  readAccount = readActiveAccount,
   fetchImpl = globalThis.fetch,
   sleep,
   now = () => Date.now(),
@@ -30,17 +33,36 @@ export function createService({
 
   const fmtDetail = (d) => (d ? ` ${JSON.stringify(d)}` : '');
 
+  // 选出当前账号对应的家庭组。组变了：其他时段的缓存属于旧组，周池重置记录也不能跨组比较。
+  async function selectGroup() {
+    const groups = await readMemberships(clientPath);
+    const account = readAccount({ now: now() });
+    const { membership, match } = resolveMembership(groups, account?.emailHash);
+    const groupKey = `${membership.id}|${membership.url}`;
+    if (state.groupKey !== groupKey) {
+      if (state.groupKey) log(`family group switched (account match: ${match})`);
+      cache.clear();
+      activeAlerts = [];
+      state.groupKey = groupKey;
+      state.lastResetAt = {};
+    }
+    return {
+      cfg: membership,
+      account: { match, maskedEmail: account?.maskedEmail || '', groupCount: groups.memberships.length },
+    };
+  }
+
   async function load(period) {
     if (inflight.has(period)) return inflight.get(period);
     const p = (async () => {
       try {
-        const cfg = await readClientConfig(clientPath);
+        const { cfg, account } = await selectGroup();
         const board = await fetchBoard(cfg, period, {
           fetchImpl,
           ...(sleep ? { sleep } : {}),
           onRetry: (err, attempt) => log(`fetch ${period} attempt ${attempt} failed, retrying: [${err.code}] ${err.message}${fmtDetail(err.detail)}`),
         });
-        const entry = { at: now(), view: buildView(board, cfg, now()), error: null };
+        const entry = { at: now(), view: buildView(board, cfg, now(), account), error: null };
         cache.set(period, entry);
         return entry;
       } catch (err) {
